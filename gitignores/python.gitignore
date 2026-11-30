@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.scannerwork/
+sbom.json
+leaks.json
+trivy-iac.json
+dt-report.md
+iac-report.md
+
+

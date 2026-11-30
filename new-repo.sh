@@ -14,6 +14,31 @@ PROTECT_BRANCH="${PROTECT_BRANCH:-true}"
 REQUIRED_APPROVALS="${REQUIRED_APPROVALS:-0}"
 CHECKS="${CHECKS:-pr-security / secrets (pull_request),pr-security / sonar (pull_request),pr-security / sbom (pull_request),pr-security / iac (pull_request)}"
 
+# ---- build the .gitignore: base + selected environments ------------------
+# <script dir>/gitignores/base.gitignore   always included (if the file exists)
+# GITIGNORE="python terraform"             adds gitignores/python.gitignore, terraform.gitignore
+# GITIGNORE_FILE=path                      one more explicit file (relative to the script dir)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GITIGNORE_DIR="${GITIGNORE_DIR:-$SCRIPT_DIR/gitignores}"
+gi_parts=()
+[ -f "$GITIGNORE_DIR/base.gitignore" ] && gi_parts+=("$GITIGNORE_DIR/base.gitignore")
+for n in ${GITIGNORE//,/ }; do
+  [ -f "$GITIGNORE_DIR/$n.gitignore" ] || { echo "no such file: $GITIGNORE_DIR/$n.gitignore" >&2; exit 1; }
+  gi_parts+=("$GITIGNORE_DIR/$n.gitignore")
+done
+if [ -n "${GITIGNORE_FILE:-}" ]; then
+  case "$GITIGNORE_FILE" in /*) ;; *) GITIGNORE_FILE="$SCRIPT_DIR/$GITIGNORE_FILE" ;; esac
+  [ -f "$GITIGNORE_FILE" ] || { echo "GITIGNORE_FILE not found: $GITIGNORE_FILE" >&2; exit 1; }
+  gi_parts+=("$GITIGNORE_FILE")
+fi
+MERGED_GITIGNORE=""
+if [ "${#gi_parts[@]}" -gt 0 ]; then
+  MERGED_GITIGNORE=$(mktemp); trap 'rm -f "$MERGED_GITIGNORE"' EXIT
+  for f in "${gi_parts[@]}"; do
+    printf '# ---- %s ----\n' "$(basename "$f" .gitignore)"; cat "$f"; printf '\n'
+  done | awk '/^(#|[[:space:]]*$)/ || !seen[$0]++' > "$MERGED_GITIGNORE"   # drop duplicate patterns
+fi
+
 # ---- validate all inputs before touching the server ----------------------
 missing=0
 for v in FORGEJO_URL FORGEJO_API_TOKEN ORG REPO TEMPLATE $SECRETS $VARIABLES; do
@@ -25,9 +50,6 @@ for n in $SECRETS $VARIABLES; do   # Forgejo/Gitea reject these prefixes
     echo "name '$n' is not allowed by Forgejo; rename it (e.g. CI_PR_TOKEN)" >&2; exit 1
   fi
 done
-if [ -n "${GITIGNORE_FILE:-}" ] && [ ! -f "$GITIGNORE_FILE" ]; then
-  echo "GITIGNORE_FILE not found: $GITIGNORE_FILE" >&2; exit 1
-fi
 API="${FORGEJO_URL%/}/api/v1"
 
 # ---- API helpers ----------------------------------------------------------
@@ -65,9 +87,9 @@ call PATCH "/repos/$ORG/$REPO" '{"has_actions":true}'
 [ "${API_CODE:0:1}" = 2 ] || echo "warning: could not enable Actions (HTTP $API_CODE)" >&2
 
 # ---- 4. .gitignore (commits straight to the default branch, so before protection)
-if [ -n "${GITIGNORE_FILE:-}" ]; then
-  echo "Setting .gitignore from $GITIGNORE_FILE"
-  content=$(base64 < "$GITIGNORE_FILE" | tr -d '\n')
+if [ -n "$MERGED_GITIGNORE" ]; then
+  echo "Setting .gitignore from: $(for f in "${gi_parts[@]}"; do basename "$f" .gitignore; done | paste -sd' ' -)"
+  content=$(base64 < "$MERGED_GITIGNORE" | tr -d '\n')
   call GET "/repos/$ORG/$REPO/contents/.gitignore"
   if [ "$API_CODE" = 200 ]; then
     sha=$(echo "$API_BODY" | jq -r .sha)
@@ -77,6 +99,8 @@ if [ -n "${GITIGNORE_FILE:-}" ]; then
     must POST "/repos/$ORG/$REPO/contents/.gitignore" \
       "$(jq -n --arg c "$content" '{content:$c, message:"Add .gitignore"}')"
   fi
+else
+  echo "No .gitignore files found (add gitignores/base.gitignore or set GITIGNORE), skipping"
 fi
 
 # ---- 5. admin user (optional) ---------------------------------------------

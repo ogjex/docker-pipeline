@@ -40,16 +40,23 @@ Go to localhost:3000 and log in to Forgejo using the default admin password: adm
 - Add your public SSH key to your user
 - Create a new user called repo-provisioner (uncheck change on first login)
 - Add the repo-provisioner to team "owners" in the organisation
-- Log in as repo-provisionerj
+- Log in as repo-provisioner
 - Create a new API key for the organization under avatar --> settings --> applications. The API key requires the following permissions:
     - write organization
     - write repository
     - write user
 - create an organization wide runner called "local-runner" and not down uuid and token
+- As site admin, create a regular user such as ci-commenter, not an administrator, with a throwaway email and a long random password.
+- Give it access to the repos. An org team with Write access to all repositories is the simplest option. I'm not certain read access is enough to comment on PRs in your version, so use Write, and tighten it later if you want.
+- Log in as that user (a private window works), go to Settings > Applications, and generate a token. Give it the issue: write scope and nothing else. Start with that, and add repository: read if the comment calls return a 403.
+- Put the token in .env as CI_PR_TOKEN.
+- From here on we interact with Forgejo using the rest API, to create new repos, adding files, creating templates and the like.
 
-From here on we interact with Forgejo using the rest API, to create new repos, adding files, creating templates and the like.
+You can now cp and rename, and update .env.example and the run new-repo.sh to test this:
 
-You can run new-repo.sh to test this.
+```bash
+./new-repo.sh
+```
 
 ### Forgejo runner
 The forgejo runner needs to register with forgejo through its data/config.yml file.
@@ -201,10 +208,15 @@ Change admin password and create a local user/password.
 Setup (as admin)
 
 - Create the user. Go to Users > New User, with a login like ci-bot. Don't make it a superuser. The first account on a new instance is a superuser and manages permissions for everyone else, so that's your admin account. 
+
 - Create an organization, does not matter what you call it. 
+
 - Create an asset for that organization. This should be the same as a repo. 
+
 - Add the ci-bot as "authorized user" when viewing the newly created asset.
+
 - Log in as ci-bot and save the api2 key and Token.
+
 - Store it as the Forgejo secret DD_TOKEN, and the server address as a variable DD_URL. 
 
 Test api access using the Token:
@@ -212,8 +224,10 @@ Create a small test file:
 ```bash
 echo '{"findings":[{"title":"test finding","severity":"Low","description":"permission test"}]}'>> t.json
 ```
+
 Then call the API:
 ```bash
+
 curl -i -X POST http://<VM3-IP>:<port>/api/v2/import-scan/ \
   -H "Authorization: Token <ci-bot key>" \
   -F scan_type="Generic Findings Import" -F file=@t.json \
