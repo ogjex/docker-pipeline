@@ -4,11 +4,12 @@
 set -euo pipefail
 
 ENV_FILE="${ENV_FILE:-.env}"
-[ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE (copy env.example to .env)" >&2; exit 1; }
+[ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE (copy .env.example to .env)" >&2; exit 1; }
 set -a; source "$ENV_FILE"; set +a
 
 REPO="${1:-${REPO:-}}"
 SECRETS="${SECRETS:-DD_TOKEN DT_TOKEN SONAR_TOKEN CI_PR_TOKEN}"
+README="${README:-# Welcome to the readme of this wonderful, newly created repo.}"   # README= (empty) skips this step
 VARIABLES="${VARIABLES:-DD_URL SONAR_URL DT_URL}"
 PROTECT_BRANCH="${PROTECT_BRANCH:-true}"
 REQUIRED_APPROVALS="${REQUIRED_APPROVALS:-0}"
@@ -63,10 +64,25 @@ call() {
     || { echo "cannot reach $API" >&2; exit 1; }
   API_CODE=${out##*$'\n'}; API_BODY=${out%$'\n'*}
 }
+
 # must METHOD PATH [json] -> like call, but exits on a non-2xx status
 must() {
   call "$@"
   case "$API_CODE" in 2*) ;; *) echo "FAILED $1 $2 -> HTTP $API_CODE: $API_BODY" >&2; exit 1 ;; esac
+}
+
+# put_file PATH BASE64 MESSAGE : create the file, or replace it if it exists, on the default branch
+put_file() {
+  local path="$1" b64="$2" msg="$3" sha
+  call GET "/repos/$ORG/$REPO/contents/$path"
+  if [ "$API_CODE" = 200 ]; then
+    sha=$(echo "$API_BODY" | jq -r .sha)
+    must PUT "/repos/$ORG/$REPO/contents/$path" \
+      "$(jq -n --arg c "$b64" --arg s "$sha" --arg m "$msg" '{content:$c, sha:$s, message:$m}')"
+  else
+    must POST "/repos/$ORG/$REPO/contents/$path" \
+      "$(jq -n --arg c "$b64" --arg m "$msg" '{content:$c, message:$m}')"
+  fi
 }
 
 # ---- 1. preflight ---------------------------------------------------------
@@ -103,19 +119,29 @@ else
   echo "No .gitignore files found (add gitignores/base.gitignore or set GITIGNORE), skipping"
 fi
 
-# ---- 5. admin user (optional) ---------------------------------------------
+# ---- 5. ensure readme is overwritten if set -----------------------------------
+if [ -n "$README" ]; then
+  call GET "/repos/$ORG/$REPO/contents"
+  readme_path=$(echo "$API_BODY" | jq -r 'if type=="array" then ([.[] | select(.type=="file" and (.name | test("^readme(\\..+)?$"; "i"))) | .name][0] // "README.md") else "README.md" end')
+  echo "Setting $readme_path"
+  put_file "$readme_path" "$(printf '%s\n' "$README" | base64 | tr -d '\n')" "Set README"
+else
+  echo "README is empty, keeping the template's README"
+fi
+
+# ---- 6. admin user (optional) ---------------------------------------------
 if [ -n "${OWNER_USER:-}" ]; then
   echo "Adding $OWNER_USER as admin collaborator"
   must PUT "/repos/$ORG/$REPO/collaborators/$OWNER_USER" '{"permission":"admin"}'
 fi
 
-# ---- 6. secrets -----------------------------------------------------------
+# ---- 7. secrets -----------------------------------------------------------
 for name in $SECRETS; do
   echo "Setting secret $name"
   must PUT "/repos/$ORG/$REPO/actions/secrets/$name" "$(jq -n --arg d "${!name}" '{data:$d}')"
 done
 
-# ---- 7. variables ---------------------------------------------------------
+# ---- 8. variables ---------------------------------------------------------
 for name in $VARIABLES; do
   echo "Setting variable $name"
   body=$(jq -n --arg v "${!name}" '{value:$v}')
@@ -125,7 +151,7 @@ for name in $VARIABLES; do
   fi
 done
 
-# ---- 7b. DefectDojo organisation, asset, engagement (optional) -------------
+# ---- 8b. DefectDojo organisation, asset, engagement (optional) -------------
 # Needs DD_ADMIN_TOKEN: a superuser token, used ONLY here, never stored in the repo.
 if [ -n "${DD_ADMIN_TOKEN:-}" ]; then
   DD_API="${DD_API_URL:-${DD_URL:?DD_URL needed}}"; DD_API="${DD_API%/}/api/v2"
@@ -182,7 +208,7 @@ if [ -n "${DD_ADMIN_TOKEN:-}" ]; then
   fi
 fi
 
-# ---- 8. branch protection (last, so the steps above can still write to the branch)
+# ---- 9. branch protection (last, so the steps above can still write to the branch)
 if [ "$PROTECT_BRANCH" = "true" ]; then
   call GET "/repos/$ORG/$REPO"
   branch="${BRANCH:-$(echo "$API_BODY" | jq -r '.default_branch // "main"')}"
