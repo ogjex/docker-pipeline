@@ -4,6 +4,8 @@ This repository helps you setting up a running local pipeline using Docker conta
 
 ### Containers:
 
+- Forgejo (port 3000)
+- Forgejo Runner (for local CI pipeline)
 - Dependency Track (port 8080)
 - Sonarqube Community Edition (port 9000)
 - Defectdojo (port 8082)
@@ -35,28 +37,41 @@ docker compose up -d
 Go to localhost:3000 and log in to Forgejo using the default admin password: administrator/******.
 - Change the password
 - Create an organization
-- Create a local user with your username/password (uncheck change on first login)
-- Log in as your new user
-- Add your public SSH key to your user
+- Use administrator account to create a local user (settings --> site administration --> identity & access --> user acounts) with your username/password (uncheck change on first login)
 - Create a new user called repo-provisioner (uncheck change on first login)
+- Create a new user called ci-commenter (uncheck change on first login)
+- Log in as your new local user
+- Add your public SSH key to your user
 - Add the repo-provisioner to team "owners" in the organisation
-- Log in as repo-provisioner
+- Log in as repo-provisioner (eg. in a private window)
+- Create a new api token under Settings > Applications. That token is your FORGEJO_API_TOKEN.
+- Log in as ci-commenter (a private window works), go to Settings > Applications, and generate a token. Give it the issue: write scope and nothing else. Start with that, and add repository: read if the comment calls return a 403.
+- Put the token in .env as CI_PR_TOKEN.
+
 - Create a new API key for the organization under avatar --> settings --> applications. The API key requires the following permissions:
     - write organization
     - write repository
     - write user
-- create an organization wide runner called "local-runner" and not down uuid and token
-- As site admin, create a regular user such as ci-commenter, not an administrator, with a throwaway email and a long random password.
-- Give it access to the repos. An org team with Write access to all repositories is the simplest option. I'm not certain read access is enough to comment on PRs in your version, so use Write, and tighten it later if you want.
-- Log in as that user (a private window works), go to Settings > Applications, and generate a token. Give it the issue: write scope and nothing else. Start with that, and add repository: read if the comment calls return a 403.
-- Put the token in .env as CI_PR_TOKEN.
-- From here on we interact with Forgejo using the rest API, to create new repos, adding files, creating templates and the like.
+- create an organization wide runner called "local-runner" and note down uuid and token
+- Give ci-commenter access to the repos. An org team with Write access to all repositories is the simplest option. 
+
+From here on we interact with Forgejo using the rest API, to create new repos, adding files, creating templates and the like.
 
 You can now cp and rename, and update .env.example and the run new-repo.sh to test this:
 
 ```bash
 ./new-repo.sh
 ```
+#### Sanity check for forgejo setup
+You should have 1 organisation of a name of your choice. 
+
+You should have 4 total accounts:
+- administrator
+- local (your own personal) as owner of your organisation
+- repo-provisioner (account that is set as owner of your organisation and can utilize the deploy keys for new repos and API interaction) with a token to write repos
+- ci-commenter (account that comments on pull requests and issues) with a token to write issues
+
+You should have 1 repo that is set as a template for other repos.
 
 ### Forgejo runner
 The forgejo runner needs to register with forgejo through its data/config.yml file.
