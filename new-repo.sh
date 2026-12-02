@@ -3,42 +3,69 @@
 # Usage: ./new-repo.sh [repo-name]      (reads ./.env, or the file in $ENV_FILE)
 set -euo pipefail
 
+usage() {
+  cat <<'USAGE'
+Usage:
+  new-repo.sh [org=<org>] repo=<name> [owner=<user>] [gitignore=<name,name,...>]
+  new-repo.sh help
+
+Arguments (key=value, in any order):
+  org=<org>          Organisation to create the repo in.   Default: ORG from .env
+  repo=<name>        Name of the new repo.                 Required (or REPO in .env)
+  owner=<user>       Forgejo user to add as admin collaborator.   Default: OWNER_USER from .env, else none
+  gitignore=<names>  Comma-separated names; each one is a file .gitignores/<name>.gitignore
+                     in the template repo, merged after base.gitignore.
+                     gitignore=   (empty) means base only.  Default: GITIGNORE from .env
+
+Everything else (Forgejo URL, tokens, template, secrets, variables, README, branch
+protection, DefectDojo) is read from ./.env, or from the file named in $ENV_FILE.
+Arguments override the matching .env values.
+
+Examples:
+  new-repo.sh repo=billing-api
+  new-repo.sh org=platform repo=billing-api owner=alice gitignore=python,go
+  ENV_FILE=~/forgejo-prod.env new-repo.sh repo=billing-api gitignore=
+USAGE
+}
+# ---- command line (key=value) -------------------------------------------
+cli_org=""; cli_repo=""; cli_owner=""; cli_gitignore=""; have_org=false; have_repo=false; have_owner=false; have_gitignore=false
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help|help) usage; exit 0 ;;
+    org=*)       cli_org="${arg#org=}";             have_org=true ;;
+    repo=*)      cli_repo="${arg#repo=}";           have_repo=true ;;
+    owner=*)     cli_owner="${arg#owner=}";         have_owner=true ;;
+    gitignore=*) cli_gitignore="${arg#gitignore=}"; have_gitignore=true ;;
+    *) echo "unknown argument: $arg" >&2; echo >&2; usage >&2; exit 2 ;;
+  esac
+done
+
 ENV_FILE="${ENV_FILE:-.env}"
-[ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE (copy .env.example to .env)" >&2; exit 1; }
+[ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE (copy env.example to .env)" >&2; exit 1; }
 set -a; source "$ENV_FILE"; set +a
 
-REPO="${1:-${REPO:-}}"
+# command line overrides .env
+if [ "$have_org" = true ];       then ORG="$cli_org"; fi
+if [ "$have_repo" = true ];      then REPO="$cli_repo"; fi
+if [ "$have_owner" = true ];     then OWNER_USER="$cli_owner"; fi
+if [ "$have_gitignore" = true ]; then GITIGNORE="$cli_gitignore"; fi
+ORG="${ORG:-}"; REPO="${REPO:-}"; OWNER_USER="${OWNER_USER:-}"
+[ -n "$REPO" ] || { echo "repo=<name> is required" >&2; echo >&2; usage >&2; exit 2; }
+[ -n "$ORG" ]  || { echo "org=<org> is required (or set ORG in $ENV_FILE)" >&2; echo >&2; usage >&2; exit 2; }
+# these end up in URL paths, so only allow safe characters
+for pair in "org:$ORG" "repo:$REPO" "owner:$OWNER_USER"; do
+  [[ "${pair#*:}" =~ ^[A-Za-z0-9._-]*$ ]] || { echo "invalid ${pair%%:*}: '${pair#*:}' (allowed: letters, digits, . _ -)" >&2; exit 2; }
+done
+[[ "${GITIGNORE:-}" =~ ^[A-Za-z0-9._,\ -]*$ ]] || { echo "invalid gitignore: '${GITIGNORE}' (use names separated by commas)" >&2; exit 2; }
+
 SECRETS="${SECRETS:-DD_TOKEN DT_TOKEN SONAR_TOKEN CI_PR_TOKEN}"
-README="${README:-# Welcome to the readme of this wonderful, newly created repo.}"   # README= (empty) skips this step
+GITIGNORE="${GITIGNORE:-}"                                   # names, space or comma separated
+GITIGNORE_REPO_DIR="${GITIGNORE_REPO_DIR:-.gitignores}"      # folder inside the template repo
+README="${README:-# Welcome to the readme of this wonderful, freshly created repo.}"   # README= (empty) skips this step
 VARIABLES="${VARIABLES:-DD_URL SONAR_URL DT_URL}"
 PROTECT_BRANCH="${PROTECT_BRANCH:-true}"
 REQUIRED_APPROVALS="${REQUIRED_APPROVALS:-0}"
 CHECKS="${CHECKS:-pr-security / secrets (pull_request),pr-security / sonar (pull_request),pr-security / sbom (pull_request),pr-security / iac (pull_request)}"
-
-# ---- build the .gitignore: base + selected environments ------------------
-# <script dir>/gitignores/base.gitignore   always included (if the file exists)
-# GITIGNORE="python terraform"             adds gitignores/python.gitignore, terraform.gitignore
-# GITIGNORE_FILE=path                      one more explicit file (relative to the script dir)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GITIGNORE_DIR="${GITIGNORE_DIR:-$SCRIPT_DIR/gitignores}"
-gi_parts=()
-[ -f "$GITIGNORE_DIR/base.gitignore" ] && gi_parts+=("$GITIGNORE_DIR/base.gitignore")
-for n in ${GITIGNORE//,/ }; do
-  [ -f "$GITIGNORE_DIR/$n.gitignore" ] || { echo "no such file: $GITIGNORE_DIR/$n.gitignore" >&2; exit 1; }
-  gi_parts+=("$GITIGNORE_DIR/$n.gitignore")
-done
-if [ -n "${GITIGNORE_FILE:-}" ]; then
-  case "$GITIGNORE_FILE" in /*) ;; *) GITIGNORE_FILE="$SCRIPT_DIR/$GITIGNORE_FILE" ;; esac
-  [ -f "$GITIGNORE_FILE" ] || { echo "GITIGNORE_FILE not found: $GITIGNORE_FILE" >&2; exit 1; }
-  gi_parts+=("$GITIGNORE_FILE")
-fi
-MERGED_GITIGNORE=""
-if [ "${#gi_parts[@]}" -gt 0 ]; then
-  MERGED_GITIGNORE=$(mktemp); trap 'rm -f "$MERGED_GITIGNORE"' EXIT
-  for f in "${gi_parts[@]}"; do
-    printf '# ---- %s ----\n' "$(basename "$f" .gitignore)"; cat "$f"; printf '\n'
-  done | awk '/^(#|[[:space:]]*$)/ || !seen[$0]++' > "$MERGED_GITIGNORE"   # drop duplicate patterns
-fi
 
 # ---- validate all inputs before touching the server ----------------------
 missing=0
@@ -91,6 +118,14 @@ call GET "/orgs/$ORG"
 call GET "/repos/$ORG/$REPO"
 [ "$API_CODE" = 404 ] || { echo "repo $ORG/$REPO already exists (HTTP $API_CODE), aborting" >&2; exit 1; }
 
+# the template must contain the selected .gitignore files (and optionally base.gitignore)
+for n in ${GITIGNORE//,/ }; do
+  call GET "/repos/$TEMPLATE/raw/$GITIGNORE_REPO_DIR/$n.gitignore"
+  [ "$API_CODE" = 200 ] || { echo "template $TEMPLATE has no $GITIGNORE_REPO_DIR/$n.gitignore (HTTP $API_CODE)" >&2; exit 1; }
+done
+call GET "/repos/$TEMPLATE/raw/$GITIGNORE_REPO_DIR/base.gitignore"
+if [ "$API_CODE" = 200 ]; then use_base=true; else use_base=false; fi
+
 # ---- 2. create from template ---------------------------------------------
 echo "Creating $ORG/$REPO from template $TEMPLATE"
 payload=$(jq -n --arg owner "$ORG" --arg name "$REPO" --arg desc "${DESCRIPTION:-}" \
@@ -102,46 +137,61 @@ must POST "/repos/$TEMPLATE/generate" "$payload"
 call PATCH "/repos/$ORG/$REPO" '{"has_actions":true}'
 [ "${API_CODE:0:1}" = 2 ] || echo "warning: could not enable Actions (HTTP $API_CODE)" >&2
 
-# ---- 4. .gitignore (commits straight to the default branch, so before protection)
-if [ -n "$MERGED_GITIGNORE" ]; then
-  echo "Setting .gitignore from: $(for f in "${gi_parts[@]}"; do basename "$f" .gitignore; done | paste -sd' ' -)"
-  content=$(base64 < "$MERGED_GITIGNORE" | tr -d '\n')
-  call GET "/repos/$ORG/$REPO/contents/.gitignore"
-  if [ "$API_CODE" = 200 ]; then
-    sha=$(echo "$API_BODY" | jq -r .sha)
-    must PUT "/repos/$ORG/$REPO/contents/.gitignore" \
-      "$(jq -n --arg c "$content" --arg s "$sha" '{content:$c, sha:$s, message:"Set .gitignore"}')"
-  else
-    must POST "/repos/$ORG/$REPO/contents/.gitignore" \
-      "$(jq -n --arg c "$content" '{content:$c, message:"Add .gitignore"}')"
-  fi
+# ---- 4. .gitignore: merged from the files the template brought along ----
+# (commits straight to the default branch, so before branch protection)
+names=()
+if [ "$use_base" = true ]; then names+=(base); fi
+for n in ${GITIGNORE//,/ }; do names+=("$n"); done
+merged=""
+for n in ${names[@]+"${names[@]}"}; do
+  for _ in 1 2 3 4 5; do                          # the files may take a moment to appear
+    call GET "/repos/$ORG/$REPO/raw/$GITIGNORE_REPO_DIR/$n.gitignore"
+    [ "$API_CODE" = 200 ] && break
+    sleep 1
+  done
+  [ "$API_CODE" = 200 ] || { echo "new repo has no $GITIGNORE_REPO_DIR/$n.gitignore (HTTP $API_CODE)" >&2; exit 1; }
+  merged+="# ---- $n ----"$'\n'"$API_BODY"$'\n\n'
+done
+if [ -n "$merged" ]; then
+  echo "Setting .gitignore from: ${names[*]}"
+  content=$(printf '%s' "$merged" | awk '/^(#|[[:space:]]*$)/ || !seen[$0]++' | cat -s | base64 | tr -d '\n')
+  put_file ".gitignore" "$content" "Set .gitignore"
 else
-  echo "No .gitignore files found (add gitignores/base.gitignore or set GITIGNORE), skipping"
+  echo "No .gitignore files in the template, skipping"
 fi
 
-# ---- 5. ensure readme is overwritten if set -----------------------------------
-if [ -n "$README" ]; then
-  call GET "/repos/$ORG/$REPO/contents"
-  readme_path=$(echo "$API_BODY" | jq -r 'if type=="array" then ([.[] | select(.type=="file" and (.name | test("^readme(\\..+)?$"; "i"))) | .name][0] // "README.md") else "README.md" end')
-  echo "Setting $readme_path"
-  put_file "$readme_path" "$(printf '%s\n' "$README" | base64 | tr -d '\n')" "Set README"
-else
-  echo "README is empty, keeping the template's README"
+# ---- 4b. README: always written, the template's README is never kept ------
+echo "Setting README.md"
+want=$(printf '%s\n' "$(printf '%s' "$README")" | base64 | tr -d '\n')   # exactly one trailing newline
+put_file "README.md" "$want" "Set README"
+# remove every other README-like file in the root (README.rst, readme.md, Readme.TXT ...)
+call GET "/repos/$ORG/$REPO/contents"
+if [ "$API_CODE" = 200 ]; then
+  while IFS=$'\t' read -r rpath rsha; do
+    [ -n "$rpath" ] || continue
+    echo "Removing template file $rpath"
+    must DELETE "/repos/$ORG/$REPO/contents/$rpath" \
+      "$(jq -n --arg s "$rsha" '{sha:$s, message:"Remove template README"}')"
+  done < <(echo "$API_BODY" | jq -r '.[] | select(.type=="file" and .name!="README.md" and (.name | test("^readme(\\..+)?$"; "i"))) | "\(.path)\t\(.sha)"')
 fi
+# verify: README.md must hold exactly our text
+call GET "/repos/$ORG/$REPO/contents/README.md"
+got=$(echo "$API_BODY" | jq -r '.content // empty' | tr -d '\n')
+[ "$got" = "$want" ] || { echo "README.md does not contain the expected text (HTTP $API_CODE)" >&2; exit 1; }
 
-# ---- 6. admin user (optional) ---------------------------------------------
+# ---- 5. admin user (optional) ---------------------------------------------
 if [ -n "${OWNER_USER:-}" ]; then
   echo "Adding $OWNER_USER as admin collaborator"
   must PUT "/repos/$ORG/$REPO/collaborators/$OWNER_USER" '{"permission":"admin"}'
 fi
 
-# ---- 7. secrets -----------------------------------------------------------
+# ---- 6. secrets -----------------------------------------------------------
 for name in $SECRETS; do
   echo "Setting secret $name"
   must PUT "/repos/$ORG/$REPO/actions/secrets/$name" "$(jq -n --arg d "${!name}" '{data:$d}')"
 done
 
-# ---- 8. variables ---------------------------------------------------------
+# ---- 7. variables ---------------------------------------------------------
 for name in $VARIABLES; do
   echo "Setting variable $name"
   body=$(jq -n --arg v "${!name}" '{value:$v}')
@@ -151,7 +201,7 @@ for name in $VARIABLES; do
   fi
 done
 
-# ---- 8b. DefectDojo organisation, asset, engagement (optional) -------------
+# ---- 7b. DefectDojo organisation, asset, engagement (optional) -------------
 # Needs DD_ADMIN_TOKEN: a superuser token, used ONLY here, never stored in the repo.
 if [ -n "${DD_ADMIN_TOKEN:-}" ]; then
   DD_API="${DD_API_URL:-${DD_URL:?DD_URL needed}}"; DD_API="${DD_API%/}/api/v2"
@@ -208,7 +258,7 @@ if [ -n "${DD_ADMIN_TOKEN:-}" ]; then
   fi
 fi
 
-# ---- 9. branch protection (last, so the steps above can still write to the branch)
+# ---- 8. branch protection (last, so the steps above can still write to the branch)
 if [ "$PROTECT_BRANCH" = "true" ]; then
   call GET "/repos/$ORG/$REPO"
   branch="${BRANCH:-$(echo "$API_BODY" | jq -r '.default_branch // "main"')}"
