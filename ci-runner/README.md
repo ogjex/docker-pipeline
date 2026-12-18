@@ -33,7 +33,7 @@ $EDITOR runner/.env          # FORGEJO_URL, RUNNER_UUID, RUNNER_TOKEN
 just bootstrap               # build + smoke-test all images, render the runner config, start the runner
 ```
 
-`RUNNER_UUID` and `RUNNER_TOKEN` come from Forgejo (runner v13 uses a UUID and token, not a registration token).
+`RUNNER_UUID` and `RUNNER_TOKEN` come from Forgejo (runner v13 uses a UUID and token, not a registration token). If you already have a registered runner, use that UUID and token (you may have it written down in a secrets manager somewhere ;) ).
 Afterwards, *Settings → Actions → Runners* shows the runner and its labels.
 
 ## Commands
@@ -51,6 +51,9 @@ just up | down | logs   manage the runner container
 1. `images/<name>/Dockerfile` and `images/<name>/VERSION`
 2. `tests/<name>.cmds` with one command per tool
 3. `just build <name> && just test <name> && just up`
+
+The label `<name>:docker://ci-<name>:<VERSION>` is generated, and `just up` restarts the runner with it.
+Bump `VERSION` whenever an image changes, so everyone can see which version a machine has.
 
 The label `<name>:docker://ci-<name>:<VERSION>` is generated, and `just up` restarts the runner with it.
 Bump `VERSION` whenever an image changes, so everyone can see which version a machine has.
