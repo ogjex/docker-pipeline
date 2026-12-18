@@ -28,3 +28,6 @@ defectdojo/
 # Local database dumps and backups
 *.sql
 *.tar.gz
+runner/.env
+runner/config.yml
+*.tar.gz
