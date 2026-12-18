@@ -1,0 +1,24 @@
+repos:
+  - repo: local
+    hooks:
+      - id: secrets-staged
+        name: secrets (staged files)
+        entry: make secrets-staged
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: checks
+        name: secrets history, IaC, dependencies
+        entry: make -k check-full
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: actionlint
+        name: actionlint (workflow files)
+        entry: make lint-workflows
+        language: system
+        pass_filenames: false
+        files: \.forgejo/workflows/.*\.ya?ml$
+        stages: [pre-commit, pre-push]

@@ -19,6 +19,7 @@
               "  - python3" \
               "  - betterleaks" \
               "  - trivy" \
+              "  - just" \
               "" \
               "First time in this repo? Run: pre-commit install"
           '';
