@@ -35,8 +35,9 @@ services:
       - sonar-ext:/opt/docker-pipeline/sonarqube/extensions
       - sonar-logs:/opt/docker-pipeline/sonarqube/logs
     networks:
-      - default
-      - forgejo
+      default: {}
+      forgejo:
+        aliases: [sonar]
     ports:
       - "9000:9000"
 
