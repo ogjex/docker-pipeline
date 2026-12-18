@@ -23,6 +23,7 @@ runner/data/
 runner-data/
 ci-runner/runner/data/
 ci-runner/runner-data/
+ci-runner/runner/config.*
 
 # DefectDojo (upstream repo clone; it has its own git history)
 defectdojo/
