@@ -1,0 +1,34 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# list recipes
+default:
+    @just --list
+
+# build one image (scanner, build) or all
+build name="all":
+    ./scripts/build.sh {{name}}
+
+# smoke-test one image or all (runs tests/<name>.cmds inside it)
+test name="all":
+    ./scripts/smoke.sh {{name}}
+
+# print the runner labels for the images in this repo
+labels:
+    ./scripts/labels.sh
+
+# render runner/config.yml from the template and runner/.env
+config:
+    ./scripts/render-config.sh
+
+# (re)start the runner
+up: config
+    docker compose -f runner/compose.yaml up -d --force-recreate
+
+down:
+    docker compose -f runner/compose.yaml down
+
+logs:
+    docker compose -f runner/compose.yaml logs -f --tail 50
+
+# first-time setup: build images, test them, start the runner
+bootstrap: build test up

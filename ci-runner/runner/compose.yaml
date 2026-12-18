@@ -1,0 +1,19 @@
+# Start with `just up` (renders config.yml first). Needs an existing docker network with Forgejo on it.
+networks:
+  forgejo:
+    external: true
+    name: ${FORGEJO_NETWORK:-forgejo}
+
+services:
+  runner:
+    image: code.forgejo.org/forgejo/runner:13
+    container_name: ci-runner
+    restart: unless-stopped
+    networks: [forgejo]
+    user: "0:0"
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - ./config.yml:/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock   # gives jobs control of the host Docker: trusted machines/repos only
+    command: forgejo-runner --config /config.yml daemon

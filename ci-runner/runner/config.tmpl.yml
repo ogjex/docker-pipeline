@@ -1,0 +1,17 @@
+# Rendered by `just config` into runner/config.yml. Edit this file, not the output.
+log:
+  level: info
+runner:
+  capacity: @CAPACITY@
+container:
+  # job containers join this network so they can reach Forgejo by name (actions/checkout)
+  network: @NETWORK@
+server:
+  connections:
+    forgejo:
+      url: "@URL@"
+      uuid: "@UUID@"
+      token: "@TOKEN@"
+      labels:
+        - "ubuntu-latest:docker://catthehacker/ubuntu:act-latest"
+        @LABELS@

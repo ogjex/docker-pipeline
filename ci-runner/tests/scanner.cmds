@@ -1,0 +1,11 @@
+# One command per line, run inside the image. Any non-zero exit fails the test.
+betterleaks version
+trivy --version
+syft version
+sonar-scanner --version
+just --version
+make --version
+python3 --version
+jq --version
+git --version
+node --version

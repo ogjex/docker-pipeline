@@ -1,0 +1,7 @@
+docker --version
+docker buildx version
+node --version
+git --version
+make --version
+just --version
+python3 --version
